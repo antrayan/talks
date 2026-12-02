@@ -11,19 +11,17 @@ transition: fade
 
 # Crawler Platform:<br><span class="accent">2026 Highlights</span>
 
-Four stories: what was broken, what I changed, what it gave us
+Four stories: the problem, the solution, the result
 
 <div class="mt-12 flex gap-3">
-  <span class="tag hot">Decoupling</span>
-  <span class="tag">Isolation</span>
-  <span class="tag">Resilience</span>
-  <span class="tag">Observability</span>
+  <span class="tag hot">01 Decoupling</span>
+  <span class="tag hot">02 Isolation</span>
+  <span class="tag hot">03 Resilience</span>
+  <span class="tag hot">04 Observability</span>
 </div>
 
 <!--
-Goal of the talk: show the four pieces of work with the biggest impact this year.
-
-For each story: the problem in one sentence, what I did, what it gives the team. No code — just the shape of the change and the risk we avoided.
+Four pieces of work with the biggest impact this year. Each one is a single slide: problem, solution, result.
 -->
 
 ---
@@ -32,362 +30,185 @@ For each story: the problem in one sentence, what I did, what it gives the team.
 
 # The platform in 30 seconds
 
-```mermaid {scale: 0.85}
-flowchart LR
-  scheduler[Scheduler] -->|run request| kafkaIn[(Kafka)]
-  kafkaIn --> executor["Executor<br/>runs crawler plugins"]
-  executor -->|results| kafkaOut[(Kafka)]
-  kafkaOut --> processor[Output Processor]
-  processor --> targets["4 output targets<br/>pipelines, storage, email"]
-```
-
-<div v-click class="grid grid-cols-3 gap-4 mt-8 text-sm">
+<div class="flow mt-8">
   <div class="card"><div class="card-title">Scheduler</div><div class="card-sub">decides <b>when</b> a crawler runs</div></div>
-  <div class="card hot"><div class="card-title">Executor</div><div class="card-sub">loads a crawler plugin and <b>runs</b> it</div></div>
-  <div class="card"><div class="card-title">Output Processor</div><div class="card-sub">delivers results <b>where</b> they belong</div></div>
+  <div class="arrow">→</div>
+  <div class="card hot"><div class="card-title">Executor</div><div class="card-sub"><b>runs</b> crawler plugins</div></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="card-title">Output Processor</div><div class="card-sub"><b>delivers</b> the results</div></div>
+  <div class="arrow">→</div>
+  <div class="card"><div class="card-title">Consumers</div><div class="card-sub">pipelines, storage, email</div></div>
 </div>
 
-<div v-click class="aside">
-Think of a kitchen: Scheduler takes orders, Executor cooks, Output Processor delivers. Each story fixes one of them.
-</div>
+<div class="mt-4 text-sm muted text-center">services talk to each other through Kafka · each one is deployed separately</div>
 
 <!--
-Crawler plugins are written by several teams and loaded into the Executor at runtime.
+Crawler plugins are loaded into the Executor at runtime.
 
-Everything talks over Kafka, so any contract change touches at least two services that are deployed separately.
+Because services are deployed separately, any change in the messages between them has to be rolled out step by step.
 -->
 
 ---
 
-###### Agenda
+###### 01 · Decoupling
 
-# Four stories
-
-<div class="grid grid-cols-2 gap-5 mt-4">
-
-<div v-click class="card hot">
-  <div class="tag hot mb-2">01 · Decoupling</div>
-  <div class="card-title">The Executor stops knowing other teams' systems</div>
-  <div class="card-sub mt-1">config in, typed results out</div>
-</div>
-
-<div v-click class="card">
-  <div class="tag mb-2">02 · Isolation</div>
-  <div class="card-title">Plugins can't break the host</div>
-  <div class="card-sub mt-1">classloader isolation + one execution path</div>
-</div>
-
-<div v-click class="card">
-  <div class="tag mb-2">03 · Resilience</div>
-  <div class="card-title">Scheduling survives lock outages</div>
-  <div class="card-sub mt-1">fail-open instead of fail-silent</div>
-</div>
-
-<div v-click class="card">
-  <div class="tag mb-2">04 · Observability</div>
-  <div class="card-title">One way to measure latency</div>
-  <div class="card-sub mt-1">all targets, with percentiles</div>
-</div>
-
-</div>
-
-<!--
-Story 1 is the biggest: it spans four services and two dependencies. The rest are smaller but each closes a real operational risk.
--->
-
----
-layout: statement
----
-
-###### Story 01 · Decoupling
-
-# The Executor knew<br><span class="accent">too much</span>
-
-<div v-click class="mt-10 text-lg muted leading-9">
-about the config service on the way <b>in</b><br>
-about another team's data models on the way <b>out</b>
-</div>
-
-<!--
-Two separate dependencies, same symptom: a change somewhere else forced a change in the Executor.
--->
-
----
-
-###### Story 01 · Before / after
-
-# Two dependencies, both gone
+# Our services stop breaking because of others
 
 <div class="grid grid-cols-2 gap-6 mt-2">
 
-<div>
-  <div class="tag mb-3">Before</div>
-  <div class="card mb-3">
-    <div class="card-title">Config in</div>
-    <div class="card-sub">mapped <b>field by field</b>: a new crawler setting meant changes in the contract, Scheduler and Executor</div>
-  </div>
-  <div class="card">
-    <div class="card-title">Results out</div>
-    <div class="card-sub">tagged through <b>another team's data-model library</b>, sent as one untyped blob — the consumer guessed types</div>
-  </div>
-</div>
-
-<div v-click>
-  <div class="tag hot mb-3">After</div>
-  <div class="card hot mb-3">
-    <div class="card-title">Config in</div>
-    <div class="card-sub">passed to the crawler <b>as-is</b>; the Executor doesn't read it</div>
-  </div>
-  <div class="card hot">
-    <div class="card-title">Results out</div>
-    <div class="card-sub">every result is a <b>typed item</b>; the consumer reads it by type</div>
-  </div>
-</div>
-
-</div>
-
-<div v-click class="aside">
-Like a post office: it shouldn't open the parcel to deliver it — the label is enough.
-</div>
-
-<!--
-Config: the Executor used to hand-pick fields. Now it forwards one JSON document, so new settings flow through without code changes.
-
-Results: the only reason we needed the other team's library was to write a type tag. Now the type is part of our own contract.
--->
-
----
-
-###### Story 01 · What I did
-
-# Contract first, then four services
-
-<v-clicks>
-
-- Wrote the **design decision record**, compared options by memory cost and maintenance, answered review concerns
-- Changed the **shared message contract**: config as a document, results as typed items
-- Updated the **plugin API** in a stable major release
-- **Scheduler** validates the config and reports invalid config clearly instead of failing later
-- **Executor** dropped both external dependencies and serializes results only when sending
-- **Output Processor** reads results by type from one lookup table
-- Found and fixed a **race condition** that could start one streaming crawler twice
-
-</v-clicks>
-
-<!--
-Decision record: the first proposal kept results as parsed JSON trees. Review pointed out the memory cost; the accepted option serializes each result only at send time.
-
-Race condition: two simultaneous start requests could both pass the "is it running?" check. Fixed by making the start path exclusive.
--->
-
----
-
-###### Story 01 · Shipping it
-
-# Expand, then contract
-
-<div class="flow mt-6 text-sm">
-  <div v-click class="card"><div class="card-sub">step 1</div><div class="card-title">Contract</div><div class="card-sub mt-1">new fields added, old ones deprecated</div></div>
-  <div v-click class="arrow">→</div>
-  <div v-click class="card"><div class="card-sub">step 2</div><div class="card-title">Consumer</div><div class="card-sub mt-1">reads <b>both</b> formats</div></div>
-  <div v-click class="arrow">→</div>
-  <div v-click class="card hot"><div class="card-sub">step 3</div><div class="card-title">Producer</div><div class="card-sub mt-1">switches to the new format</div></div>
-  <div v-click class="arrow">→</div>
-  <div v-click class="card"><div class="card-sub">step 4</div><div class="card-title">Cleanup</div><div class="card-sub mt-1">old path removed after retention</div></div>
-</div>
-
-<div v-click class="grid grid-cols-2 gap-5 mt-10">
-  <div class="card cool"><div class="card-title">Zero downtime</div><div class="card-sub">at every step the running producer and consumer understand each other</div></div>
-  <div class="card cool"><div class="card-title">Safe rollback</div><div class="card-sub">any step except the last one can be reverted on its own</div></div>
-</div>
-
-<!--
-Each step is a separate merge and a separate deploy, in this order.
-
-Step 4 waits until the topic retention has passed, so no message in the old format is left to read.
--->
-
----
-layout: statement
----
-
-###### Story 01 · Impact
-
-<div class="grid grid-cols-3 gap-6 text-left">
-
-<div v-click class="card hot">
-  <div class="text-5xl font-bold accent">0</div>
-  <div class="card-sub mt-2">code changes in Executor and Scheduler for a new crawler setting</div>
-</div>
-
-<div v-click class="card">
-  <div class="text-5xl font-bold">2</div>
-  <div class="card-sub mt-2">external dependencies removed from the Executor</div>
-</div>
-
-<div v-click class="card">
-  <div class="text-5xl font-bold">4</div>
-  <div class="card-sub mt-2">services migrated in a backward-compatible order</div>
-</div>
-
-</div>
-
-<div v-click class="mt-10 text-lg muted">The message contract between services is now explicit and typed.</div>
-
-<!--
-The practical effect: other teams can evolve their models and their config without waiting for us.
--->
-
----
-
-###### Story 02 · Isolation
-
-# Plugins can't break the host
-
-<div class="grid grid-cols-2 gap-6 mt-2">
-
-<div>
+<div class="card">
   <div class="tag mb-3">Problem</div>
-  <div class="card">
-    <div class="card-sub">Crawler plugins are loaded into the Executor at runtime. A plugin with its own library versions could <b>clash</b> with the platform's — and the execution code had separate legacy and new paths everywhere.</div>
+  <div class="text-sm leading-7">Our services depended on the <b>internal formats of two other teams' systems</b>. Any change on their side could break us.</div>
+  <div class="text-sm muted mt-2">Like a postman who must know every sender's paperwork.</div>
+</div>
+
+<div v-click class="card hot">
+  <div class="tag hot mb-3">Solution</div>
+  <div class="text-sm leading-7">Every parcel now has a <b>clear label</b>. We read only the label and pass the content on as-is, without opening it.</div>
+</div>
+
+</div>
+
+<div v-click class="mt-3">
+  <div class="tag alt mb-2" style="border-color:var(--noir-alt)">Result</div>
+  <div class="grid grid-cols-3 gap-4">
+    <div class="card cool flex items-center gap-3 py-2"><span class="text-2xl font-bold alt">0</span><span class="font-medium leading-5">code changes for a new crawler setting</span></div>
+    <div class="card cool flex items-center gap-3 py-2"><span class="text-2xl font-bold alt">2</span><span class="font-medium leading-5">dependencies on other teams removed</span></div>
+    <div class="card cool flex items-center gap-3 py-2"><span class="text-2xl font-bold alt">4</span><span class="font-medium leading-5">services migrated, no downtime</span></div>
   </div>
 </div>
 
-<div>
-  <div class="tag hot mb-3">What I did</div>
-  <v-clicks>
-
-  - Extended isolation from scheduled to **streaming** crawlers
-  - Handled a review finding about **service descriptors** leaking through
-  - **Integration tests** that prove a plugin can't override platform libraries
-  - Refactored execution; **simplified it after review** feedback
-  - Removed the **old plugin interface** once all plugins migrated
-
-  </v-clicks>
-</div>
-
-</div>
-
-<div v-click class="aside">
-<b>Impact:</b> one execution path instead of two, and plugin dependency clashes are caught by tests, not by production.
-</div>
-
 <!--
-Isolation: each plugin gets its own classloader; only a short list of shared APIs comes from the platform.
+Two dependencies:
+- Config in: the Executor mapped the config service's fields one by one. Now it forwards one JSON document to the crawler untouched.
+- Results out: results were tagged through another team's data-model library and sent as one untyped blob. Now each result is a typed item in our own contract.
 
-Review feedback: the first refactoring introduced too many new types. I cut it down and kept only the parts that made the flow clearer. Smaller won.
+What I did: wrote the design decision record (options compared by memory cost and maintenance), changed the shared contract, released a new major version of the plugin API, Scheduler validates config and reports invalid config, Executor dropped both dependencies, Output Processor reads results by type from one table.
+
+Rollout (expand/contract): 1) contract gets new fields, 2) consumer reads both formats, 3) producer switches, 4) old path removed after topic retention. Every step can be rolled back except the last.
+
+Bonus: found and fixed a race condition that could start one streaming crawler twice.
 -->
 
 ---
 
-###### Story 03 · Resilience
+###### 02 · Isolation
 
-# Scheduling survives lock outages
-
-<div class="mt-2 text-sm">
-  <div class="tag mb-2">Before</div>
-  <div class="flow">
-    <div class="card"><div class="card-title">Lock cache down</div></div>
-    <div class="arrow">→</div>
-    <div class="card"><div class="card-title">Lock error</div></div>
-    <div class="arrow">→</div>
-    <div class="card"><div class="card-title faint">Nothing scheduled</div></div>
-  </div>
-</div>
-
-<div v-click class="mt-6 text-sm">
-  <div class="tag hot mb-2">After · fail-open</div>
-  <div class="flow">
-    <div class="card"><div class="card-title">Lock cache down</div></div>
-    <div class="arrow">→</div>
-    <div class="card"><div class="card-title">Logged + measured</div></div>
-    <div class="arrow">→</div>
-    <div class="card hot"><div class="card-title">Crawlers still run</div></div>
-  </div>
-</div>
-
-<div v-click class="mt-8 text-xl">
-A duplicate run is <span class="muted">acceptable</span>. A missed run is <span class="accent">not</span>.
-</div>
-
-<div v-click class="aside">
-<b>Impact:</b> a failure of the lock backend no longer stops all scheduling.
-</div>
-
-<!--
-The lock only prevents two Scheduler instances from sending the same run. Losing it costs a possible duplicate; losing scheduling costs missing data.
-
-"Lock is taken" and "lock backend is broken" are now treated differently: the first still skips, the second runs anyway.
--->
-
----
-
-###### Story 04 · Observability
-
-# One way to measure latency
+# A plugin can't break the platform
 
 <div class="grid grid-cols-2 gap-6 mt-2">
 
-<div>
-  <div class="tag mb-3">Before</div>
-  <div class="card">
-    <div class="card-sub">Separate metrics for <b>2 of 4</b> output targets, different names, <b>no percentiles</b>. Storage and email weren't measured at all.</div>
-  </div>
+<div class="card">
+  <div class="tag mb-3">Problem</div>
+  <div class="text-sm leading-7">Crawler plugins are loaded into our service while it runs. When their libraries clashed with ours, we got problems that were <b>very hard to find</b> and needed <b>deep knowledge of JVM internals</b> to fix.</div>
 </div>
 
-<div v-click>
-  <div class="tag hot mb-3">After</div>
-  <div class="card hot">
-    <div class="card-sub">One timer <b>per output target</b> plus one <b>end-to-end</b> timer for the whole message, all with percentiles.</div>
-  </div>
+<div v-click class="card hot">
+  <div class="tag hot mb-3">Solution</div>
+  <div class="text-sm leading-7">Each plugin runs in <b>its own sandbox</b>. Integration tests prove it. One execution path instead of two. The whole setup became <b>many times simpler</b>.</div>
 </div>
 
 </div>
 
-<div v-click class="aside">
-<b>Impact:</b> comparable dashboards for all 4 targets — we can see which one is slow, not just that something is.
+<div v-click class="mt-3 text-sm muted">
+The topic is complex, so I made a talk to help colleagues understand it:
+<a href="https://antrayan.github.io/talks/one-class-two-classes/" target="_blank">One Class, Two Classes</a>
+</div>
+
+<div v-click class="card cool mt-4">
+  <div class="tag alt mb-2" style="border-color:var(--noir-alt)">Result</div>
+  <div class="text-lg font-medium leading-8">Library clashes are caught by tests, not in production, and there is one code path to maintain.</div>
 </div>
 
 <!--
-Per-target: how long from reading the message to delivering it to that target.
+Technical side: an isolating classloader. Plugin classes are loaded child-first, a short list of shared APIs comes from the platform.
 
-End-to-end: until all work for the message is finished, including the steps that are not delivery targets.
+What I did: extended isolation from scheduled to streaming crawlers, handled a review finding about service descriptors leaking through, wrote integration tests, refactored execution (made it much smaller after review feedback), removed the old plugin interface after all plugins migrated.
 -->
 
 ---
 
-###### Takeaways
+###### 03 · Resilience
 
-# What I learned
+# Crawlers keep running when the UI is down
 
-<v-clicks>
+<div class="grid grid-cols-2 gap-6 mt-2">
 
-1. **Model data first, but keep it small.** Review feedback taught me that fewer types win.
-2. **Expand/contract is the default** for any contract change between services.
-3. **Fail-open vs fail-closed is a business decision**, not a technical one.
+<div class="card">
+  <div class="tag mb-3">Problem</div>
+  <div class="text-sm leading-7">Schedules came <b>only from the configuration UI system</b>. If it was down and our Scheduler restarted, <b>all schedules were lost</b> and no crawlers ran.</div>
+</div>
 
-</v-clicks>
+<div v-click class="card hot">
+  <div class="tag hot mb-3">Solution</div>
+  <div class="text-sm leading-7">The Scheduler <b>saves the latest schedule</b> to cloud storage (S3). If the UI system is unavailable at startup, it <b>restores the last schedule</b> and keeps running crawlers on it.</div>
+</div>
+
+</div>
+
+<div v-click class="card cool mt-6">
+  <div class="tag alt mb-2" style="border-color:var(--noir-alt)">Result</div>
+  <div class="text-lg font-medium leading-8">An outage of the UI system no longer stops data collection.</div>
+</div>
 
 <!--
-1: data-oriented design helped, but the version that shipped was the smaller one.
-2: every contract change this year went through the same four steps — it became routine.
-3: the right answer for the lock came from asking "what does a missed run cost?", not from the code.
+Like a phone that keeps your contacts offline: the network is gone, but you can still call.
+
+Related fix: if the lock cache is down, the Scheduler now still schedules crawlers (fail-open). A rare duplicate run is accepted; a missed run is not.
+-->
+
+---
+
+###### 04 · Observability
+
+# We see where data gets slow
+
+<div class="grid grid-cols-2 gap-6 mt-2">
+
+<div class="card">
+  <div class="tag mb-3">Problem</div>
+  <div class="text-sm leading-7">We have <b>many data consumers</b>, each receiving data in its own form. We were <b>blind</b> to how, and how fast, data reached each of them.</div>
+</div>
+
+<div v-click class="card hot">
+  <div class="tag hot mb-3">Solution</div>
+  <div class="text-sm leading-7"><b>One standard latency metric</b> for every consumer plus end-to-end. Dashboards for the most important service were <b>rebuilt from scratch</b> to show only what matters.</div>
+</div>
+
+</div>
+
+<div v-click class="card cool mt-6">
+  <div class="tag alt mb-2" style="border-color:var(--noir-alt)">Result</div>
+  <div class="text-lg font-medium leading-8">We see exactly where we are slow and are fixing those spots, and problems are found much faster.</div>
+</div>
+
+<!--
+Before: separate metrics for 2 of 4 delivery targets, different names, no percentiles.
+
+After: one timer per delivery target plus one end-to-end timer per message, all with percentiles.
 -->
 
 ---
 layout: statement
 ---
 
-# Questions?
+###### 2026 in one line
 
-<div class="mt-6 muted">four stories · one platform · zero downtime</div>
+# Simpler, safer, <span class="accent">visible</span>
+
+<div class="grid grid-cols-4 gap-3 mt-8 text-sm text-left">
+  <div class="card cool"><span class="alt font-bold">01</span> fewer dependencies on other teams</div>
+  <div class="card cool"><span class="alt font-bold">02</span> plugins can't break the platform</div>
+  <div class="card cool"><span class="alt font-bold">03</span> schedules survive outages</div>
+  <div class="card cool"><span class="alt font-bold">04</span> we see where data gets slow</div>
+</div>
+
+<blockquote class="mt-10 text-left mx-auto max-w-xl">
+"Simplicity is prerequisite for reliability." — Edsger W. Dijkstra
+</blockquote>
+
+<div class="mt-6 muted">Thank you</div>
 
 <!--
-Likely questions:
-
-Q: Why not one big release instead of four steps?
-A: Services deploy independently; a big bang would leave a window where producer and consumer disagree.
-
-Q: Can the duplicate runs from fail-open cause harm?
-A: It only happens while the lock backend is down, and an extra run costs less than missing data. This trade-off was agreed in the ticket.
+Short summary of the year for the self review: one result per story.
 -->
